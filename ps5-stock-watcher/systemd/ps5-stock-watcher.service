@@ -1,0 +1,24 @@
+[Unit]
+Description=PS5 stock watcher (Walmart + Amazon, watch-and-alert only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/ps5-stock-watcher
+ExecStart=/home/pi/ps5-stock-watcher/.venv/bin/python /home/pi/ps5-stock-watcher/ps5_watcher.py --config /home/pi/ps5-stock-watcher/config.json
+Restart=always
+RestartSec=15
+Nice=10
+
+# Hardening (watch-and-alert only; no account login)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/pi/ps5-stock-watcher/logs /home/pi/ps5-stock-watcher/state
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,50 @@
+{
+  "target_price": 599.0,
+  "poll_interval_seconds": {
+    "min": 60,
+    "max": 90
+  },
+  "request_timeout_seconds": 25,
+  "backoff": {
+    "initial_seconds": 60,
+    "max_seconds": 1800,
+    "multiplier": 2.0
+  },
+  "log": {
+    "file": "logs/ps5-watcher.log",
+    "max_bytes": 1048576,
+    "backup_count": 5
+  },
+  "state_file": "state/alert_state.json",
+  "telegram": {
+    "bot_token": "REPLACE_WITH_TELEGRAM_BOT_TOKEN",
+    "chat_id": "REPLACE_WITH_TELEGRAM_CHAT_ID",
+    "enabled": true
+  },
+  "products": [
+    {
+      "id": "walmart-ps5-digital",
+      "model": "PS5 Digital Slim (825GB)",
+      "retailer": "walmart",
+      "url": "https://www.walmart.com/ip/PlayStation-5-Digital-Console-Slim/5113183757"
+    },
+    {
+      "id": "walmart-ps5-disc",
+      "model": "PS5 Disc Slim (1TB)",
+      "retailer": "walmart",
+      "url": "https://www.walmart.com/ip/PlayStation-5-Disc-Console-Slim/5113183756"
+    },
+    {
+      "id": "amazon-ps5-digital",
+      "model": "PS5 Digital Slim (825GB)",
+      "retailer": "amazon",
+      "url": "https://www.amazon.com/dp/B0CL5KNB9M"
+    },
+    {
+      "id": "amazon-ps5-disc",
+      "model": "PS5 Disc Slim (1TB)",
+      "retailer": "amazon",
+      "url": "https://www.amazon.com/dp/B0CL61F39H"
+    }
+  ]
+}

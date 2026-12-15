@@ -1,0 +1,9 @@
+config.json
+.venv/
+venv/
+__pycache__/
+*.pyc
+logs/
+state/
+*.log
+.pytest_cache/
