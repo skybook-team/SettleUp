@@ -8,6 +8,13 @@ Watch-and-alert only. A scheduled GitHub Actions workflow polls Walmart and Amaz
 
 Never logs into retailer accounts, never adds to cart, never checks out.
 
+## Amazon vs Walmart on GitHub Actions
+
+| Retailer | From Actions | What “no alert” usually means |
+|----------|--------------|-------------------------------|
+| **Amazon** | Usually works | `marketplace_only` = Amazon itself is **not** selling that ASIN right now (only 3P sellers). That is intentional — we wait for Sold by Amazon / add-to-cart. |
+| **Walmart** | Often **blocked** | GitHub’s cloud IPs are datacenter addresses. Walmart returns a soft block page. Fix: residential egress via **ScraperAPI** or an **HTTPS proxy** secret (below). |
+
 ## Run on GitHub Actions
 
 Workflow: [`.github/workflows/ps5-stock-watcher.yml`](../.github/workflows/ps5-stock-watcher.yml)
@@ -28,20 +35,24 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 
 | Secret name | Required | Example / notes |
 |-------------|----------|-----------------|
-| `SMTP_USERNAME` | **Yes** | Your Gmail address, e.g. `kevinmistry11@gmail.com` |
+| `SMTP_USERNAME` | **Yes** | Your Gmail address |
 | `SMTP_PASSWORD` | **Yes** | Gmail App Password (not your normal password) |
 | `EMAIL_FROM` | **Yes** | Usually the same as `SMTP_USERNAME` |
-| `EMAIL_TO` | **Yes** | Where alerts go, e.g. `kevinmistry11@gmail.com` |
-| `SMTP_HOST` | No | Defaults to `smtp.gmail.com` if omitted |
-| `SMTP_PORT` | No | Defaults to `587` if omitted |
+| `EMAIL_TO` | **Yes** | Where alerts go |
+| `SMTP_HOST` | No | Defaults to `smtp.gmail.com` |
+| `SMTP_PORT` | No | Defaults to `587` |
+| `SCRAPERAPI_KEY` | **For Walmart** | [ScraperAPI](https://www.scraperapi.com/) key — routes Walmart fetches through residential IPs |
+| `HTTPS_PROXY` | Alt. for Walmart | Full proxy URL, e.g. `http://user:pass@host:port` |
 
 ### 3. Enable the workflow
 
-1. Merge this PR (scheduled workflows only run from the **default branch**)  
+1. Merge to the **default branch**  
 2. **Actions → PS5 Stock Watcher → Run workflow** once to verify  
 3. When first-party stock ≤ $599 appears, you get an email  
 
 ## Local one-shot (optional)
+
+Home / Pi IPs usually reach Walmart without ScraperAPI:
 
 ```bash
 cd ps5-stock-watcher
@@ -52,6 +63,7 @@ export SMTP_USERNAME='you@gmail.com'
 export SMTP_PASSWORD='your-app-password'
 export EMAIL_FROM='you@gmail.com'
 export EMAIL_TO='you@gmail.com'
+# optional: export SCRAPERAPI_KEY='...'
 python ps5_watcher.py --config config.json --once
 ```
 
