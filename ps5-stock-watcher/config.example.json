@@ -1,6 +1,6 @@
 {
   "target_price": 599.0,
-  "alert_channel": "telegram",
+  "alert_channel": "email",
   "poll_interval_seconds": {
     "min": 60,
     "max": 90
@@ -18,12 +18,12 @@
   },
   "state_file": "state/alert_state.json",
   "telegram": {
-    "enabled": true,
+    "enabled": false,
     "bot_token": "",
     "chat_id": ""
   },
   "email": {
-    "enabled": false,
+    "enabled": true,
     "backend": "smtp",
     "smtp_host": "smtp.gmail.com",
     "smtp_port": 587,

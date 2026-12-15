@@ -2,7 +2,7 @@
 """
 PS5 stock watcher — Walmart + Amazon, watch-and-alert only.
 
-Polls configured product URLs, alerts via Telegram (or optional email) when:
+Polls configured product URLs, alerts via email (or optional Telegram) when:
   - price <= target_price
   - seller is the retailer itself (Walmart.com / Amazon.com)
   - item appears in stock / addable to cart
@@ -667,7 +667,7 @@ class Watcher:
         return sent
 
     def send_alert(self, result: CheckResult) -> bool:
-        channel = (self.config.get("alert_channel") or "telegram").strip().lower()
+        channel = (self.config.get("alert_channel") or "email").strip().lower()
         if channel == "telegram":
             return self.send_telegram(result)
         if channel == "email":
@@ -751,37 +751,65 @@ class Watcher:
         if backend == "file":
             return self._queue_email_alert(result, mail)
 
-        host = (mail.get("smtp_host") or "").strip()
-        port = int(mail.get("smtp_port") or 587)
-        username = (mail.get("username") or "").strip()
+        host = (
+            os.environ.get("SMTP_HOST")
+            or os.environ.get("PS5_WATCHER_SMTP_HOST")
+            or (mail.get("smtp_host") or "")
+        ).strip() or "smtp.gmail.com"
+        port = int(
+            os.environ.get("SMTP_PORT")
+            or os.environ.get("PS5_WATCHER_SMTP_PORT")
+            or mail.get("smtp_port")
+            or 587
+        )
+        username = (
+            os.environ.get("SMTP_USERNAME")
+            or os.environ.get("PS5_WATCHER_SMTP_USERNAME")
+            or (mail.get("username") or "")
+        ).strip()
         # Prefer env var so secrets stay out of config.json
         password = (
-            os.environ.get("PS5_WATCHER_EMAIL_PASSWORD")
+            os.environ.get("SMTP_PASSWORD")
+            or os.environ.get("PS5_WATCHER_EMAIL_PASSWORD")
             or (mail.get("password") or "")
         ).strip()
-        from_addr = (mail.get("from_address") or username).strip()
-        to_addrs = mail.get("to_addresses") or []
-        if isinstance(to_addrs, str):
-            to_addrs = [to_addrs]
-        to_addrs = [a.strip() for a in to_addrs if str(a).strip()]
+        from_addr = (
+            os.environ.get("EMAIL_FROM")
+            or os.environ.get("PS5_WATCHER_EMAIL_FROM")
+            or (mail.get("from_address") or "")
+            or username
+        ).strip()
+        to_raw = (
+            os.environ.get("EMAIL_TO")
+            or os.environ.get("PS5_WATCHER_EMAIL_TO")
+            or ""
+        ).strip()
+        if to_raw:
+            to_addrs = [a.strip() for a in to_raw.split(",") if a.strip()]
+        else:
+            to_addrs = mail.get("to_addresses") or []
+            if isinstance(to_addrs, str):
+                to_addrs = [to_addrs]
+            to_addrs = [a.strip() for a in to_addrs if str(a).strip()]
         use_tls = bool(mail.get("use_tls", True))
         use_ssl = bool(mail.get("use_ssl", False))
 
         missing = []
         if not host or host.startswith("REPLACE_"):
-            missing.append("smtp_host")
+            missing.append("SMTP_HOST / smtp_host")
         if not username or username.startswith("REPLACE_"):
-            missing.append("username")
+            missing.append("SMTP_USERNAME")
         if not password or password.startswith("REPLACE_"):
-            missing.append("password (or env PS5_WATCHER_EMAIL_PASSWORD)")
+            missing.append("SMTP_PASSWORD (Gmail App Password)")
         if not from_addr or from_addr.startswith("REPLACE_"):
-            missing.append("from_address")
+            missing.append("EMAIL_FROM")
         if not to_addrs or any(a.startswith("REPLACE_") for a in to_addrs):
-            missing.append("to_addresses")
+            missing.append("EMAIL_TO")
         if missing:
             self.logger.error(
                 "Email credentials missing/placeholder (%s) — cannot send alert. "
-                "Set email.* in config.json or PS5_WATCHER_EMAIL_PASSWORD",
+                "Set GitHub Actions secrets SMTP_USERNAME, SMTP_PASSWORD, "
+                "EMAIL_FROM, EMAIL_TO (and optional SMTP_HOST)",
                 ", ".join(missing),
             )
             return False
