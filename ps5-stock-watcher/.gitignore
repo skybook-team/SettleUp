@@ -1,4 +1,6 @@
 config.json
+config.cloud.json
+.env
 .venv/
 venv/
 __pycache__/
@@ -7,3 +9,4 @@ logs/
 state/
 *.log
 .pytest_cache/
+systemd/*.service.generated

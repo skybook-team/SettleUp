@@ -15,13 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import random
 import re
 import smtplib
 import ssl
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from logging.handlers import RotatingFileHandler
@@ -664,16 +665,37 @@ class Watcher:
             self.logger.info("Alert sent and disarmed for %s", result.product_id)
         return sent
 
+    def _alert_body(self, result: CheckResult) -> tuple[str, str]:
+        subject = f"PS5 in stock: {result.model} @ ${result.price:.2f}"
+        body = (
+            "PS5 STOCK ALERT\n\n"
+            f"Model: {result.model}\n"
+            f"Price: ${result.price:.2f}\n"
+            f"Seller: {result.seller}\n"
+            f"Link: {result.url}\n"
+            f"Time (UTC): {result.timestamp}\n\n"
+            "Source: watch-and-alert only (no auto-buy)"
+        )
+        return subject, body
+
     def send_email(self, result: CheckResult) -> bool:
         mail = self.config.get("email") or {}
         if not mail.get("enabled", True):
             self.logger.info("Email disabled; skipping send for %s", result.product_id)
             return False
 
+        backend = (mail.get("backend") or "smtp").strip().lower()
+        if backend == "file":
+            return self._queue_email_alert(result, mail)
+
         host = (mail.get("smtp_host") or "").strip()
         port = int(mail.get("smtp_port") or 587)
         username = (mail.get("username") or "").strip()
-        password = (mail.get("password") or "").strip()
+        # Prefer env var so secrets stay out of config.json
+        password = (
+            os.environ.get("PS5_WATCHER_EMAIL_PASSWORD")
+            or (mail.get("password") or "")
+        ).strip()
         from_addr = (mail.get("from_address") or username).strip()
         to_addrs = mail.get("to_addresses") or []
         if isinstance(to_addrs, str):
@@ -688,7 +710,7 @@ class Watcher:
         if not username or username.startswith("REPLACE_"):
             missing.append("username")
         if not password or password.startswith("REPLACE_"):
-            missing.append("password")
+            missing.append("password (or env PS5_WATCHER_EMAIL_PASSWORD)")
         if not from_addr or from_addr.startswith("REPLACE_"):
             missing.append("from_address")
         if not to_addrs or any(a.startswith("REPLACE_") for a in to_addrs):
@@ -696,22 +718,14 @@ class Watcher:
         if missing:
             self.logger.error(
                 "Email credentials missing/placeholder (%s) — cannot send alert. "
-                "Set email.* in config.json",
+                "Set email.* in config.json or PS5_WATCHER_EMAIL_PASSWORD",
                 ", ".join(missing),
             )
             return False
 
-        body = (
-            "PS5 STOCK ALERT\n\n"
-            f"Model: {result.model}\n"
-            f"Price: ${result.price:.2f}\n"
-            f"Seller: {result.seller}\n"
-            f"Link: {result.url}\n"
-            f"Time (UTC): {result.timestamp}\n\n"
-            "Source: watch-and-alert only (no auto-buy)"
-        )
+        subject, body = self._alert_body(result)
         msg = EmailMessage()
-        msg["Subject"] = f"PS5 in stock: {result.model} @ ${result.price:.2f}"
+        msg["Subject"] = subject
         msg["From"] = from_addr
         msg["To"] = ", ".join(to_addrs)
         msg.set_content(body)
@@ -733,6 +747,33 @@ class Watcher:
         except (smtplib.SMTPException, OSError, TimeoutError) as exc:
             self.logger.error("Email send error: %s", exc)
             return False
+
+    def _queue_email_alert(self, result: CheckResult, mail: dict[str, Any]) -> bool:
+        """Queue alert for an external mailer (e.g. connected Gmail) to deliver."""
+        path = self._resolve(
+            mail.get("queue_file") or "state/pending_email_alerts.jsonl"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subject, body = self._alert_body(result)
+        to_addrs = mail.get("to_addresses") or []
+        if isinstance(to_addrs, str):
+            to_addrs = [to_addrs]
+        record = {
+            "queued_at": _utc_now(),
+            "product_id": result.product_id,
+            "model": result.model,
+            "price": result.price,
+            "seller": result.seller,
+            "url": result.url,
+            "timestamp": result.timestamp,
+            "to_addresses": [a.strip() for a in to_addrs if str(a).strip()],
+            "subject": subject,
+            "body": body,
+        }
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+        self.logger.info("Queued email alert for %s at %s", result.product_id, path)
+        return True
 
     # --- check loop ------------------------------------------------------------
 
@@ -899,13 +940,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             "for offline/parser verification"
         ),
     )
+    parser.add_argument(
+        "--json-out",
+        default=None,
+        help="Write one JSON summary of a --once run to this path",
+    )
     args = parser.parse_args(argv)
 
     config_path = Path(args.config)
     if not config_path.exists():
         print(
             f"Config not found: {config_path}\n"
-            "Copy config.example.json to config.json and fill in email SMTP credentials.",
+            "Run ./install.sh (recommended) or copy config.example.json to config.json.",
             file=sys.stderr,
         )
         return 2
@@ -923,6 +969,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.once or fixture_map is not None:
         results = watcher.run_once(fixture_map=fixture_map)
+        if args.json_out:
+            payload = {
+                "timestamp": _utc_now(),
+                "results": [asdict(r) for r in results],
+                "alertable_count": sum(1 for r in results if r.alertable),
+            }
+            out = Path(args.json_out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         # Non-zero only on total failure of every check
         if results and all(not r.ok and r.blocked for r in results):
             return 1

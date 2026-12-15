@@ -1,100 +1,77 @@
 # PS5 Stock Watcher (Raspberry Pi)
 
-Watch-and-alert only. Polls Walmart and Amazon for PS5 Digital Slim and Disc Slim listings, and sends an **email** alert when **all** of these are true:
+Watch-and-alert only. Polls Walmart and Amazon for PS5 Digital Slim and Disc Slim listings, and emails you when **all** of these are true:
 
 - Price ≤ configured target (default **$599**)
 - Seller is **Walmart itself** or **Amazon itself** (marketplace / third-party offers are ignored)
 - Item looks **in stock / addable to cart**
 
-This tool never logs into retailer accounts, never adds to cart, and never attempts checkout.
+Never logs into retailer accounts, never adds to cart, never checks out.
+
+## Zero-friction start (recommended)
+
+On the Pi, from this folder:
+
+```bash
+chmod +x install.sh
+PS5_WATCHER_EMAIL_PASSWORD='your-gmail-app-password' ./install.sh
+```
+
+That single command:
+
+1. Creates a Python venv and installs dependencies  
+2. Writes `config.json` (pre-filled to `kevinmistry11@gmail.com`)  
+3. Stores the SMTP password in a mode-`600` `.env` file (not in git)  
+4. Installs a systemd unit, enables it on boot, and starts it now  
+
+Create a Gmail App Password at https://myaccount.google.com/apppasswords (2FA required).  
+Override recipient with `PS5_WATCHER_TO=other@email.com` if needed.
+
+If you omit the password env var and run interactively, `install.sh` will prompt once.
+
+### Useful commands
+
+```bash
+sudo systemctl status ps5-stock-watcher
+journalctl -u ps5-stock-watcher -f
+tail -f logs/ps5-watcher.log
+```
 
 ## Alert channel: Email (SMTP)
 
-**Credentials you need to put in `config.json`:**
+| Field / env | Purpose |
+|-------------|---------|
+| `email.to_addresses` | Where alerts go (pre-filled) |
+| `email.username` / `from_address` | SMTP login / From |
+| `PS5_WATCHER_EMAIL_PASSWORD` or `.env` | Gmail App Password (preferred; kept out of `config.json`) |
+| `email.smtp_host` / `smtp_port` | Default Gmail `smtp.gmail.com:587` |
 
-| Field | What to put |
-|-------|-------------|
-| `email.smtp_host` | SMTP server (Gmail: `smtp.gmail.com`) |
-| `email.smtp_port` | Usually `587` (STARTTLS) or `465` (SSL; set `use_ssl: true`, `use_tls: false`) |
-| `email.username` | SMTP login (often your full email address) |
-| `email.password` | SMTP password — for Gmail use an [App Password](https://myaccount.google.com/apppasswords) (not your normal account password) |
-| `email.from_address` | From: address on the alert |
-| `email.to_addresses` | List of recipient emails (your inbox) |
+`email.backend` can be `smtp` (default on Pi) or `file` (queues JSON lines for an external mailer).
 
-Gmail tip: enable 2FA, create an App Password, paste that 16-character value into `email.password`.
-
-## Install (Raspberry Pi OS)
+## Manual install (if you skip install.sh)
 
 ```bash
-sudo apt update
-sudo apt install -y python3 python3-venv python3-pip git
-
-# Example location
-cd ~
-git clone <this-repo-url> SettleUp   # or copy the ps5-stock-watcher folder
-cd SettleUp/ps5-stock-watcher       # adjust if you placed the folder elsewhere
-
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
 cp config.example.json config.json
-nano config.json   # set SMTP + to_addresses; tweak URLs/price if needed
-
+# edit config + set PS5_WATCHER_EMAIL_PASSWORD
 mkdir -p logs state
+python ps5_watcher.py --once
+# then install systemd unit from systemd/ps5-stock-watcher.service
 ```
 
-### Smoke-test once (recommended)
-
-```bash
-source .venv/bin/activate
-python ps5_watcher.py --config config.json --once
-tail -n 50 logs/ps5-watcher.log
-```
-
-You should see `CHECK` lines per product. Marketplace-only / third-party sellers must show `first_party=False` and `alertable=False`.
-
-### Install as a systemd service
-
-Edit `systemd/ps5-stock-watcher.service` if your username/path is not `/home/pi/ps5-stock-watcher`.
-
-```bash
-sudo cp systemd/ps5-stock-watcher.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now ps5-stock-watcher
-sudo systemctl status ps5-stock-watcher
-journalctl -u ps5-stock-watcher -f
-```
-
-## Config
+## Config keys
 
 | Key | Purpose |
 |-----|---------|
-| `target_price` | Max price that may alert (USD) |
-| `poll_interval_seconds.min/max` | Random jitter between polls (default 60–90s) |
-| `products[]` | Model label, retailer (`walmart` / `amazon`), product URL |
-| `email.*` | SMTP host/port, username/password, from/to addresses |
-| `log.*` | Rotating log path/size |
-| `state_file` | Remembers “already alerted” until stock/price/seller clears |
-| `backoff.*` | Exponential backoff when blocked (403/captcha/etc.) |
+| `target_price` | Max alert price (USD) |
+| `poll_interval_seconds.min/max` | Random jitter (default 60–90s) |
+| `products[]` | Model, retailer, URL |
+| `email.*` | SMTP / queue settings |
+| `log.*` / `state_file` / `backoff.*` | Logging, dedupe state, block backoff |
 
-Update product URLs in config if Walmart/Amazon change item IDs.
+## Behavior
 
-## Behavior notes
-
-- **Deduping:** after an alert fires for a product id, further alerts are suppressed until that listing is no longer alertable (OOS, above target, or not first-party). Then it re-arms for the next restock.
-- **Blocks:** 403 / captcha / `/blocked` pages trigger logged exponential backoff per retailer instead of hammering.
-- **Logs:** every check is appended to the rotating log (`timestamp`, seller, price, `lowest_first_party_price` when Walmart itself is selling).
-- **Offline fixtures:** `python ps5_watcher.py --config config.json --once --fixtures tests/fixture_map.json` parses saved third-party pages without hitting the network.
-
-## Layout
-
-```
-ps5-stock-watcher/
-  ps5_watcher.py
-  config.example.json
-  requirements.txt
-  systemd/ps5-stock-watcher.service
-  tests/fixtures/…
-  README.md
-```
+- **Deduping:** one alert per restock cycle; re-arms when listing is no longer alertable  
+- **Blocks:** exponential backoff on 403/captcha/`/blocked`  
+- **Fixtures:** `python ps5_watcher.py --once --fixtures tests/fixture_map.json`

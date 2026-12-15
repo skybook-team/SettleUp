@@ -5,15 +5,17 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# install.sh rewrites User/paths for your account automatically
 User=pi
 Group=pi
 WorkingDirectory=/home/pi/ps5-stock-watcher
+EnvironmentFile=-/home/pi/ps5-stock-watcher/.env
 ExecStart=/home/pi/ps5-stock-watcher/.venv/bin/python /home/pi/ps5-stock-watcher/ps5_watcher.py --config /home/pi/ps5-stock-watcher/config.json
 Restart=always
 RestartSec=15
 Nice=10
 
-# Hardening (watch-and-alert only; no account login)
+# Hardening (watch-and-alert only; no retailer account login)
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -18,16 +18,18 @@
   "state_file": "state/alert_state.json",
   "email": {
     "enabled": true,
+    "backend": "smtp",
     "smtp_host": "smtp.gmail.com",
     "smtp_port": 587,
     "use_tls": true,
     "use_ssl": false,
-    "username": "REPLACE_WITH_SMTP_USERNAME",
-    "password": "REPLACE_WITH_SMTP_PASSWORD_OR_APP_PASSWORD",
-    "from_address": "REPLACE_WITH_FROM_EMAIL",
+    "username": "kevinmistry11@gmail.com",
+    "password": "",
+    "from_address": "kevinmistry11@gmail.com",
     "to_addresses": [
-      "REPLACE_WITH_YOUR_EMAIL"
-    ]
+      "kevinmistry11@gmail.com"
+    ],
+    "queue_file": "state/pending_email_alerts.jsonl"
   },
   "products": [
     {
