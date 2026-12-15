@@ -2,7 +2,7 @@
 
 Watch-and-alert only. A scheduled GitHub Actions workflow polls Walmart and Amazon for PS5 Digital Slim and Disc Slim listings, and **emails you** when **all** of these are true:
 
-- Price ≤ configured target (default **$599**)
+- Price ≤ configured target (default **$700**)
 - Seller is **Walmart itself** or **Amazon itself** (marketplace / third-party offers are ignored)
 - Item looks **in stock / addable to cart**
 
@@ -48,7 +48,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 
 1. Merge to the **default branch**  
 2. **Actions → PS5 Stock Watcher → Run workflow** once to verify  
-3. When first-party stock ≤ $599 appears, you get an email  
+3. When first-party stock ≤ $700 appears, you get an email  
 
 ## Local one-shot (optional)
 
