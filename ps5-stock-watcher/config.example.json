@@ -1,5 +1,5 @@
 {
-  "target_price": 599.0,
+  "target_price": 700.0,
   "alert_channel": "email",
   "poll_interval_seconds": {
     "min": 60,
