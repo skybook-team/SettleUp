@@ -1,0 +1,6 @@
+{
+  "walmart-ps5-digital": "tests/fixtures/walmart_digital_third_party.html",
+  "walmart-ps5-disc": "tests/fixtures/walmart_disc_third_party.html",
+  "amazon-ps5-digital": "tests/fixtures/amazon_digital_marketplace_only.html",
+  "amazon-ps5-disc": "tests/fixtures/amazon_disc_marketplace_only.html"
+}
