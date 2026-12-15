@@ -16,10 +16,18 @@
     "backup_count": 5
   },
   "state_file": "state/alert_state.json",
-  "telegram": {
-    "bot_token": "REPLACE_WITH_TELEGRAM_BOT_TOKEN",
-    "chat_id": "REPLACE_WITH_TELEGRAM_CHAT_ID",
-    "enabled": true
+  "email": {
+    "enabled": true,
+    "smtp_host": "smtp.gmail.com",
+    "smtp_port": 587,
+    "use_tls": true,
+    "use_ssl": false,
+    "username": "REPLACE_WITH_SMTP_USERNAME",
+    "password": "REPLACE_WITH_SMTP_PASSWORD_OR_APP_PASSWORD",
+    "from_address": "REPLACE_WITH_FROM_EMAIL",
+    "to_addresses": [
+      "REPLACE_WITH_YOUR_EMAIL"
+    ]
   },
   "products": [
     {

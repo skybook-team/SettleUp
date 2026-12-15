@@ -2,12 +2,12 @@
 """
 PS5 stock watcher — Walmart + Amazon, watch-and-alert only.
 
-Polls configured product URLs, alerts via Telegram only when:
+Polls configured product URLs, alerts via email (SMTP) only when:
   - price <= target_price
   - seller is the retailer itself (Walmart.com / Amazon.com)
   - item appears in stock / addable to cart
 
-Does NOT log into accounts, add to cart, or attempt checkout.
+Does NOT log into retailer accounts, add to cart, or attempt checkout.
 """
 
 from __future__ import annotations
@@ -17,10 +17,13 @@ import json
 import logging
 import random
 import re
+import smtplib
+import ssl
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Optional
@@ -653,7 +656,7 @@ class Watcher:
             )
             return False
 
-        sent = self.send_telegram(result)
+        sent = self.send_email(result)
         if sent:
             st["alert_armed"] = False
             st["last_alert_at"] = result.timestamp
@@ -661,51 +664,74 @@ class Watcher:
             self.logger.info("Alert sent and disarmed for %s", result.product_id)
         return sent
 
-    def send_telegram(self, result: CheckResult) -> bool:
-        tg = self.config.get("telegram") or {}
-        if not tg.get("enabled", True):
-            self.logger.info("Telegram disabled; skipping send for %s", result.product_id)
+    def send_email(self, result: CheckResult) -> bool:
+        mail = self.config.get("email") or {}
+        if not mail.get("enabled", True):
+            self.logger.info("Email disabled; skipping send for %s", result.product_id)
             return False
-        token = (tg.get("bot_token") or "").strip()
-        chat_id = str(tg.get("chat_id") or "").strip()
-        if (
-            not token
-            or token.startswith("REPLACE_")
-            or not chat_id
-            or chat_id.startswith("REPLACE_")
-        ):
+
+        host = (mail.get("smtp_host") or "").strip()
+        port = int(mail.get("smtp_port") or 587)
+        username = (mail.get("username") or "").strip()
+        password = (mail.get("password") or "").strip()
+        from_addr = (mail.get("from_address") or username).strip()
+        to_addrs = mail.get("to_addresses") or []
+        if isinstance(to_addrs, str):
+            to_addrs = [to_addrs]
+        to_addrs = [a.strip() for a in to_addrs if str(a).strip()]
+        use_tls = bool(mail.get("use_tls", True))
+        use_ssl = bool(mail.get("use_ssl", False))
+
+        missing = []
+        if not host or host.startswith("REPLACE_"):
+            missing.append("smtp_host")
+        if not username or username.startswith("REPLACE_"):
+            missing.append("username")
+        if not password or password.startswith("REPLACE_"):
+            missing.append("password")
+        if not from_addr or from_addr.startswith("REPLACE_"):
+            missing.append("from_address")
+        if not to_addrs or any(a.startswith("REPLACE_") for a in to_addrs):
+            missing.append("to_addresses")
+        if missing:
             self.logger.error(
-                "Telegram credentials missing/placeholder — cannot send alert. "
-                "Set telegram.bot_token and telegram.chat_id in config.json"
+                "Email credentials missing/placeholder (%s) — cannot send alert. "
+                "Set email.* in config.json",
+                ", ".join(missing),
             )
             return False
 
-        text = (
-            "PS5 STOCK ALERT\n"
+        body = (
+            "PS5 STOCK ALERT\n\n"
             f"Model: {result.model}\n"
             f"Price: ${result.price:.2f}\n"
             f"Seller: {result.seller}\n"
             f"Link: {result.url}\n"
-            f"Time (UTC): {result.timestamp}\n"
+            f"Time (UTC): {result.timestamp}\n\n"
             "Source: watch-and-alert only (no auto-buy)"
         )
-        api = f"https://api.telegram.org/bot{token}/sendMessage"
+        msg = EmailMessage()
+        msg["Subject"] = f"PS5 in stock: {result.model} @ ${result.price:.2f}"
+        msg["From"] = from_addr
+        msg["To"] = ", ".join(to_addrs)
+        msg.set_content(body)
+
         try:
-            resp = self.session.post(
-                api,
-                json={"chat_id": chat_id, "text": text, "disable_web_page_preview": False},
-                timeout=20,
-            )
-            if resp.status_code != 200:
-                self.logger.error(
-                    "Telegram send failed status=%s body=%s",
-                    resp.status_code,
-                    resp.text[:300],
-                )
-                return False
+            if use_ssl:
+                context = ssl.create_default_context()
+                with smtplib.SMTP_SSL(host, port, timeout=30, context=context) as smtp:
+                    smtp.login(username, password)
+                    smtp.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=30) as smtp:
+                    if use_tls:
+                        context = ssl.create_default_context()
+                        smtp.starttls(context=context)
+                    smtp.login(username, password)
+                    smtp.send_message(msg)
             return True
-        except requests.RequestException as exc:
-            self.logger.error("Telegram send error: %s", exc)
+        except (smtplib.SMTPException, OSError, TimeoutError) as exc:
+            self.logger.error("Email send error: %s", exc)
             return False
 
     # --- check loop ------------------------------------------------------------
@@ -879,7 +905,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not config_path.exists():
         print(
             f"Config not found: {config_path}\n"
-            "Copy config.example.json to config.json and fill in Telegram credentials.",
+            "Copy config.example.json to config.json and fill in email SMTP credentials.",
             file=sys.stderr,
         )
         return 2
