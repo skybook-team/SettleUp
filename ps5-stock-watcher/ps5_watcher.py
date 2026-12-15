@@ -2,11 +2,12 @@
 """
 PS5 stock watcher — Walmart + Amazon, watch-and-alert only.
 
-Polls configured product URLs, alerts via email (SMTP) only when:
+Polls configured product URLs, alerts via Telegram (or optional email) when:
   - price <= target_price
   - seller is the retailer itself (Walmart.com / Amazon.com)
   - item appears in stock / addable to cart
 
+Designed to run on a schedule (e.g. GitHub Actions) with --once.
 Does NOT log into retailer accounts, add to cart, or attempt checkout.
 """
 
@@ -657,13 +658,22 @@ class Watcher:
             )
             return False
 
-        sent = self.send_email(result)
+        sent = self.send_alert(result)
         if sent:
             st["alert_armed"] = False
             st["last_alert_at"] = result.timestamp
             self._save_state()
             self.logger.info("Alert sent and disarmed for %s", result.product_id)
         return sent
+
+    def send_alert(self, result: CheckResult) -> bool:
+        channel = (self.config.get("alert_channel") or "telegram").strip().lower()
+        if channel == "telegram":
+            return self.send_telegram(result)
+        if channel == "email":
+            return self.send_email(result)
+        self.logger.error("Unknown alert_channel=%r (use telegram or email)", channel)
+        return False
 
     def _alert_body(self, result: CheckResult) -> tuple[str, str]:
         subject = f"PS5 in stock: {result.model} @ ${result.price:.2f}"
@@ -677,6 +687,59 @@ class Watcher:
             "Source: watch-and-alert only (no auto-buy)"
         )
         return subject, body
+
+    def send_telegram(self, result: CheckResult) -> bool:
+        tg = self.config.get("telegram") or {}
+        if not tg.get("enabled", True):
+            self.logger.info("Telegram disabled; skipping send for %s", result.product_id)
+            return False
+
+        token = (
+            os.environ.get("TELEGRAM_BOT_TOKEN")
+            or os.environ.get("PS5_WATCHER_TELEGRAM_BOT_TOKEN")
+            or (tg.get("bot_token") or "")
+        ).strip()
+        chat_id = str(
+            os.environ.get("TELEGRAM_CHAT_ID")
+            or os.environ.get("PS5_WATCHER_TELEGRAM_CHAT_ID")
+            or (tg.get("chat_id") or "")
+        ).strip()
+
+        if (
+            not token
+            or token.startswith("REPLACE_")
+            or not chat_id
+            or chat_id.startswith("REPLACE_")
+        ):
+            self.logger.error(
+                "Telegram credentials missing — set TELEGRAM_BOT_TOKEN and "
+                "TELEGRAM_CHAT_ID (GitHub Actions secrets) or telegram.* in config"
+            )
+            return False
+
+        _, body = self._alert_body(result)
+        api = f"https://api.telegram.org/bot{token}/sendMessage"
+        try:
+            resp = self.session.post(
+                api,
+                json={
+                    "chat_id": chat_id,
+                    "text": body,
+                    "disable_web_page_preview": False,
+                },
+                timeout=20,
+            )
+            if resp.status_code != 200:
+                self.logger.error(
+                    "Telegram send failed status=%s body=%s",
+                    resp.status_code,
+                    resp.text[:300],
+                )
+                return False
+            return True
+        except requests.RequestException as exc:
+            self.logger.error("Telegram send error: %s", exc)
+            return False
 
     def send_email(self, result: CheckResult) -> bool:
         mail = self.config.get("email") or {}

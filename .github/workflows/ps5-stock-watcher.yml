@@ -1,0 +1,81 @@
+name: PS5 Stock Watcher
+
+# Polls Walmart + Amazon on a schedule (watch-and-alert only).
+# GitHub scheduled workflows run at most about every 5 minutes in practice.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps5-stock-watcher
+  cancel-in-progress: false
+
+jobs:
+  check-stock:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ps5-stock-watcher
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ps5-stock-watcher/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore alert state
+        uses: actions/cache@v4
+        with:
+          path: ps5-stock-watcher/state
+          key: ps5-watcher-state-${{ github.run_id }}
+          restore-keys: |
+            ps5-watcher-state-
+
+      - name: Prepare config and logs
+        run: |
+          mkdir -p logs state
+          cp config.example.json config.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))
+          cfg["alert_channel"] = "telegram"
+          cfg["telegram"] = {"enabled": True, "bot_token": "", "chat_id": ""}
+          if "email" in cfg:
+              cfg["email"]["enabled"] = False
+          Path("config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Run one stock check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::Missing GitHub Actions secrets TELEGRAM_BOT_TOKEN and/or TELEGRAM_CHAT_ID"
+            echo "Add them under Settings → Secrets and variables → Actions"
+            exit 1
+          fi
+          python ps5_watcher.py --config config.json --once --json-out state/last_run.json
+
+      - name: Upload check summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5-watcher-last-run
+          path: |
+            ps5-stock-watcher/state/last_run.json
+            ps5-stock-watcher/logs/ps5-watcher.log
+          if-no-files-found: ignore

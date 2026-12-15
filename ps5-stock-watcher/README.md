@@ -1,6 +1,6 @@
-# PS5 Stock Watcher (Raspberry Pi)
+# PS5 Stock Watcher (GitHub Actions)
 
-Watch-and-alert only. Polls Walmart and Amazon for PS5 Digital Slim and Disc Slim listings, and emails you when **all** of these are true:
+Watch-and-alert only. A scheduled GitHub Actions workflow polls Walmart and Amazon for PS5 Digital Slim and Disc Slim listings, and sends a **Telegram** message when **all** of these are true:
 
 - Price ≤ configured target (default **$599**)
 - Seller is **Walmart itself** or **Amazon itself** (marketplace / third-party offers are ignored)
@@ -8,70 +8,68 @@ Watch-and-alert only. Polls Walmart and Amazon for PS5 Digital Slim and Disc Sli
 
 Never logs into retailer accounts, never adds to cart, never checks out.
 
-## Zero-friction start (recommended)
+## Run on GitHub Actions (recommended)
 
-On the Pi, from this folder:
+Workflow file: [`.github/workflows/ps5-stock-watcher.yml`](../.github/workflows/ps5-stock-watcher.yml)
 
-```bash
-chmod +x install.sh
-PS5_WATCHER_EMAIL_PASSWORD='your-gmail-app-password' ./install.sh
-```
+- **Schedule:** every 5 minutes (`*/5 * * * *`) plus manual **Run workflow**
+- **Alert channel:** Telegram
+- **State:** alert dedupe state is restored via Actions cache between runs
 
-That single command:
+### 1. Create a Telegram bot and get your chat ID
 
-1. Creates a Python venv and installs dependencies  
-2. Writes `config.json` (pre-filled to `kevinmistry11@gmail.com`)  
-3. Stores the SMTP password in a mode-`600` `.env` file (not in git)  
-4. Installs a systemd unit, enables it on boot, and starts it now  
+1. Open Telegram and message [@BotFather](https://t.me/BotFather)
+2. Send `/newbot` and follow the prompts
+3. Copy the **bot token** (looks like `123456:ABC-DEF...`)
+4. Start a chat with your new bot (press Start / send any message)
+5. Open this URL in a browser (paste your token):
 
-Create a Gmail App Password at https://myaccount.google.com/apppasswords (2FA required).  
-Override recipient with `PS5_WATCHER_TO=other@email.com` if needed.
+   `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
 
-If you omit the password env var and run interactively, `install.sh` will prompt once.
+6. Find `"chat":{"id": ...}` — that number is your **chat ID**  
+   (For a group, add the bot to the group and use the group chat id, often negative)
 
-### Useful commands
+### 2. Add GitHub Actions secrets
 
-```bash
-sudo systemctl status ps5-stock-watcher
-journalctl -u ps5-stock-watcher -f
-tail -f logs/ps5-watcher.log
-```
+In the GitHub repo: **Settings → Secrets and variables → Actions → New repository secret**
 
-## Alert channel: Email (SMTP)
+Add exactly these two secrets:
 
-| Field / env | Purpose |
-|-------------|---------|
-| `email.to_addresses` | Where alerts go (pre-filled) |
-| `email.username` / `from_address` | SMTP login / From |
-| `PS5_WATCHER_EMAIL_PASSWORD` or `.env` | Gmail App Password (preferred; kept out of `config.json`) |
-| `email.smtp_host` / `smtp_port` | Default Gmail `smtp.gmail.com:587` |
+| Secret name | Value |
+|-------------|--------|
+| `TELEGRAM_BOT_TOKEN` | Bot token from BotFather |
+| `TELEGRAM_CHAT_ID` | Your numeric chat id from `getUpdates` |
 
-`email.backend` can be `smtp` (default on Pi) or `file` (queues JSON lines for an external mailer).
+### 3. Enable the workflow
 
-## Manual install (if you skip install.sh)
+1. Merge this PR (or push the workflow to the default branch — scheduled workflows only run from the default branch)
+2. Open **Actions → PS5 Stock Watcher → Run workflow** once to verify
+3. Confirm you get no false alerts while listings are marketplace-only; when first-party stock ≤ $599 appears, you should get a Telegram message
+
+## Local one-shot (optional)
 
 ```bash
+cd ps5-stock-watcher
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp config.example.json config.json
-# edit config + set PS5_WATCHER_EMAIL_PASSWORD
-mkdir -p logs state
-python ps5_watcher.py --once
-# then install systemd unit from systemd/ps5-stock-watcher.service
+export TELEGRAM_BOT_TOKEN='...'
+export TELEGRAM_CHAT_ID='...'
+python ps5_watcher.py --config config.json --once
 ```
 
-## Config keys
+## Config notes
 
 | Key | Purpose |
 |-----|---------|
+| `alert_channel` | `telegram` (default) or `email` |
 | `target_price` | Max alert price (USD) |
-| `poll_interval_seconds.min/max` | Random jitter (default 60–90s) |
-| `products[]` | Model, retailer, URL |
-| `email.*` | SMTP / queue settings |
-| `log.*` / `state_file` / `backoff.*` | Logging, dedupe state, block backoff |
+| `products[]` | Model, retailer, product URL |
+| `telegram.*` | Optional fallbacks; prefer env / Actions secrets |
+| `state_file` | Dedupes alerts until the listing is no longer alertable |
 
 ## Behavior
 
-- **Deduping:** one alert per restock cycle; re-arms when listing is no longer alertable  
+- **Deduping:** one Telegram alert per restock cycle; re-arms when OOS / above target / not first-party  
 - **Blocks:** exponential backoff on 403/captcha/`/blocked`  
 - **Fixtures:** `python ps5_watcher.py --once --fixtures tests/fixture_map.json`

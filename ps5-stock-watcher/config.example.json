@@ -1,5 +1,6 @@
 {
   "target_price": 599.0,
+  "alert_channel": "telegram",
   "poll_interval_seconds": {
     "min": 60,
     "max": 90
@@ -16,19 +17,22 @@
     "backup_count": 5
   },
   "state_file": "state/alert_state.json",
-  "email": {
+  "telegram": {
     "enabled": true,
+    "bot_token": "",
+    "chat_id": ""
+  },
+  "email": {
+    "enabled": false,
     "backend": "smtp",
     "smtp_host": "smtp.gmail.com",
     "smtp_port": 587,
     "use_tls": true,
     "use_ssl": false,
-    "username": "kevinmistry11@gmail.com",
+    "username": "",
     "password": "",
-    "from_address": "kevinmistry11@gmail.com",
-    "to_addresses": [
-      "kevinmistry11@gmail.com"
-    ],
+    "from_address": "",
+    "to_addresses": [],
     "queue_file": "state/pending_email_alerts.jsonl"
   },
   "products": [
