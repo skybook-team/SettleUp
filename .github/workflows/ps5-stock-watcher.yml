@@ -77,6 +77,10 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          # Optional: Walmart blocks GitHub Actions IPs — use ScraperAPI or a proxy
+          SCRAPERAPI_KEY: ${{ secrets.SCRAPERAPI_KEY }}
+          HTTPS_PROXY: ${{ secrets.HTTPS_PROXY }}
+          HTTP_PROXY: ${{ secrets.HTTP_PROXY }}
         run: |
           # Default Gmail SMTP if SMTP_HOST secret is unset
           export SMTP_HOST="${SMTP_HOST:-smtp.gmail.com}"
@@ -92,6 +96,9 @@ jobs:
           if [ "$missing" -ne 0 ]; then
             echo "Add secrets under Settings → Secrets and variables → Actions"
             exit 1
+          fi
+          if [ -z "${SCRAPERAPI_KEY}" ] && [ -z "${HTTPS_PROXY}" ] && [ -z "${HTTP_PROXY}" ]; then
+            echo "::notice::No SCRAPERAPI_KEY / HTTPS_PROXY set — Walmart may stay blocked from Actions IPs. Amazon still works."
           fi
           python ps5_watcher.py --config config.json --once --json-out state/last_run.json
 

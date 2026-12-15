@@ -29,7 +29,7 @@ from email.message import EmailMessage
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -106,8 +106,60 @@ class Watcher:
         base_dir = config_path.resolve().parent
         w = cls(config=config, base_dir=base_dir)
         w._setup_logging()
+        w._configure_egress()
         w.alert_state = w._load_state()
         return w
+
+    def _configure_egress(self) -> None:
+        """Optional residential/proxy egress (GitHub Actions IPs get blocked by Walmart)."""
+        proxy = (
+            os.environ.get("HTTPS_PROXY")
+            or os.environ.get("HTTP_PROXY")
+            or os.environ.get("PS5_WATCHER_PROXY_URL")
+            or (self.config.get("proxy_url") or "")
+        ).strip()
+        if proxy:
+            self.session.proxies.update({"http": proxy, "https": proxy})
+            self.logger.info("Using HTTP(S) proxy for retailer fetches")
+
+        scraper_key = (
+            os.environ.get("SCRAPERAPI_KEY")
+            or os.environ.get("PS5_WATCHER_SCRAPERAPI_KEY")
+            or ""
+        ).strip()
+        # Prefer env; allow config fallback for local runs only
+        if not scraper_key:
+            scraper_key = str(
+                (self.config.get("scraperapi_key") or "")
+            ).strip()
+        self._scraperapi_key = scraper_key
+        if scraper_key:
+            self.logger.info(
+                "ScraperAPI enabled for blocked retailers (Walmart)"
+            )
+
+    def _proxied_url(self, url: str, retailer: str) -> str:
+        """Route Walmart through ScraperAPI when a key is configured."""
+        key = getattr(self, "_scraperapi_key", "") or ""
+        if not key:
+            return url
+        # Amazon usually works from Actions; only wrap retailers that need it
+        use_for = {
+            r.strip().lower()
+            for r in (
+                os.environ.get("SCRAPERAPI_RETAILERS")
+                or "walmart"
+            ).split(",")
+            if r.strip()
+        }
+        if retailer.lower() not in use_for:
+            return url
+        return (
+            "https://api.scraperapi.com/"
+            f"?api_key={quote(key, safe='')}"
+            f"&url={quote(url, safe='')}"
+            "&country_code=us"
+        )
 
     def _resolve(self, path_str: str) -> Path:
         p = Path(path_str)
@@ -243,22 +295,32 @@ class Watcher:
             remaining = max(0, self.backoff[retailer].until - time.time())
             return None, f"in_backoff remaining_s={remaining:.0f}"
 
-        # Warm homepage occasionally to look less bot-like
-        try:
-            home = f"https://www.{retailer}.com/"
-            self.session.get(
-                home,
-                headers=self._headers(home),
-                timeout=self.config.get("request_timeout_seconds", 25),
-            )
-        except requests.RequestException as exc:
-            self.logger.info("Homepage warm-up failed retailer=%s err=%s", retailer, exc)
+        # Warm homepage occasionally to look less bot-like (skip when using
+        # ScraperAPI — each call costs a credit and the API already fetches HTML).
+        using_scraper = bool(getattr(self, "_scraperapi_key", "") and
+                             self._proxied_url(url, retailer) != url)
+        if not using_scraper:
+            try:
+                home = f"https://www.{retailer}.com/"
+                self.session.get(
+                    home,
+                    headers=self._headers(home),
+                    timeout=self.config.get("request_timeout_seconds", 25),
+                )
+            except requests.RequestException as exc:
+                self.logger.info(
+                    "Homepage warm-up failed retailer=%s err=%s", retailer, exc
+                )
 
+        fetch_url = self._proxied_url(url, retailer)
+        timeout = int(self.config.get("request_timeout_seconds", 25))
+        if using_scraper:
+            timeout = max(timeout, 45)
         try:
             resp = self.session.get(
-                url,
+                fetch_url,
                 headers=self._headers(url),
-                timeout=self.config.get("request_timeout_seconds", 25),
+                timeout=timeout,
                 allow_redirects=True,
             )
         except requests.RequestException as exc:
@@ -269,6 +331,11 @@ class Watcher:
             self._apply_backoff(
                 retailer, f"http_{resp.status_code}_or_block_page"
             )
+            if retailer == "walmart" and not getattr(self, "_scraperapi_key", ""):
+                self.logger.warning(
+                    "Walmart blocked datacenter IP. Add SCRAPERAPI_KEY "
+                    "(or HTTPS_PROXY) Actions secret for residential egress."
+                )
             return resp, "blocked"
 
         self._clear_backoff(retailer)
